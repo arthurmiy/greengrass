@@ -1,0 +1,1 @@
+Além dos arquivos contidos nesta pasta há também os pesos que não foram compartilhados devido ao seu tamanho e por não serem pesos abertos. é possível utilizar outros pesos desde que a configuração de path seja atualizada adequadamente.

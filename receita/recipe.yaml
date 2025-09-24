@@ -1,0 +1,92 @@
+RecipeFormatVersion: "2020-01-25"
+ComponentName: com.example.yolo.cpu.webcam.selfhost
+ComponentVersion: "1.0.27" # bump de versão
+ComponentType: aws.greengrass.generic
+ComponentDescription: YOLO (CPU) via webcam, ZIP self-hosted, publica no IoT Core via Greengrass IPC
+ComponentPublisher: you
+ComponentDependencies:
+  aws.greengrass.TokenExchangeService:
+    VersionRequirement: ">=2.0.0"
+    DependencyType: HARD
+
+Manifests:
+  - Platform:
+      os: linux
+    Lifecycle:
+      Install:
+        Timeout: 3600
+        RequiresPrivilege: true
+        Script: |-
+          set -eu
+
+
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            curl libbz2-dev ca-certificates unzip python3-venv python3-opencv python3-numpy \
+            libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 ffmpeg
+
+          mkdir -p "{work:path}/payload"
+          echo "[Install] Download: {configuration:/zipUrl}"
+          curl -fL --retry 3 --retry-delay 2 "{configuration:/zipUrl}" -o "{work:path}/payload/app.zip"
+
+          if [ -n "{configuration:/zipSha256}" ]; then
+            echo "{configuration:/zipSha256}  {work:path}/payload/app.zip" | sha256sum -c -
+          else
+            echo "[WARN] zipSha256 não definido; pulando conferência de integridade."
+          fi
+
+          unzip -o "{work:path}/payload/app.zip" -d "{work:path}/payload"
+
+          # venv herdando pacotes do sistema (para usar python3-opencv)
+          python3 -m venv --system-site-packages "{work:path}/venv"
+          . "{work:path}/venv/bin/activate"
+          pip install --upgrade pip wheel
+
+          # Garantir NumPy < 2 no venv (evita quebrar o cv2 do sistema)
+          pip install "numpy<2.0"
+
+          # Torch CPU explícito
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.3.0 torchvision==0.18.0 --extra-index-url https://pypi.org/simple
+
+          # Ultralytics sem dependências (para NÃO instalar opencv via pip)
+          pip install "ultralytics==8.3.49"
+
+
+
+          # Demais deps do app
+          pip install -r "{work:path}/payload/app/requirements.txt"
+
+          pip uninstall -y ultralytics
+
+          pip install ultralytics
+
+      Run:
+        Script: |-
+          set -eu
+          . "{work:path}/venv/bin/activate"
+
+          export FORCE_CPU="1"
+          export USE_WEBCAM="{configuration:/useWebcam}"
+          export WEBCAM_INDEX="{configuration:/webcamIndex}"
+          export STREAM_URL="{configuration:/streamUrl}"
+          export MODEL_PATH="{configuration:/modelPath}"
+          export MQTT_TOPIC="{configuration:/mqttTopic}"
+          export IMG_SIZE="{configuration:/imgSize}"
+          export CONF_THRESH="{configuration:/confThresh}"
+          export AWS_GG_NUCLEUS_DOMAIN_SOCKET_FILEPATH_FOR_COMPONENT="/greengrass/v2/ipc.socket"
+
+          exec "{work:path}/venv/bin/python" "{work:path}/payload/app/infer_and_publish.py"
+
+ComponentConfiguration:
+  DefaultConfiguration:
+    zipUrl: "https://filedn.com/lqyeLp7CcY45K7LkYnSUQdX/yolo_cpu_webcam_1.0.0.zip"
+    zipSha256: ""
+
+    useWebcam: "1"
+    webcamIndex: "0"
+    streamUrl: "rtmp://localhost:1935/voo"
+    modelPath: "{work:path}/payload/app/pricly_pear_health3.pt"
+    mqttTopic: "gg/yolo/detections"
+    imgSize: 640
+    confThresh: 0.25
